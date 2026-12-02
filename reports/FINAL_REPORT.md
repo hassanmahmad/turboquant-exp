@@ -46,7 +46,46 @@ that both need.
 it. A deployment could instead draw its own secret Π. Every attack in this report is tested in both
 settings.
 
-## 2. Approach
+## 2. Related Work
+
+We searched arXiv on 2 December 2026, about six months after the project was assigned. A full-text
+search for TurboQuant together with security, privacy, backdoor, leakage or attack returned 31 papers;
+none of them studies the security of KV-cache compression. The nearest work falls into four groups.
+The descriptions below are taken from each paper's abstract.
+
+**KV-cache compression and model safety.** Xu et al. [6] show across eleven instruction-tuned models
+that low-bit KV-cache quantization can "silently destroy safety alignment"; Mistral-7B "loses 15.2% of
+its refusals at only 1.03x perplexity". They test KIVI, a Hadamard-rotation quantizer and FP8, but not
+TurboQuant. Chen et al. [7] find that token-eviction compression (StreamingLLM, SnapKV, TOVA, H2O,
+K-Norm) can make a model leak its system prompt, and AnchorKV [8] adds a safety penalty to
+token-eviction compressors. All three study accidental damage caused by compression. Our T2 studies an
+attacker who deliberately uses compression as a trigger, and our T1 measures quantization, not
+eviction. Xu et al.'s observation that perplexity can hide behavioural damage matches our T1 finding
+that mixed-precision TurboQuant keeps perplexity at 8.92 on Qwen2.5 while retrieval falls to 0.
+
+**Quantization-conditioned backdoors.** Egashira et al. [9] showed that a model can be benign at full
+precision and malicious once its weights are quantized; Zhan et al. [10] extend the attack to AWQ,
+GPTQ and GGUF quantizers by injecting outliers, and Dardini et al. [11] find that whether such a
+backdoor survives a different quantizer "varies across quantization schemes and model architectures,
+rather than being determined by nominal bit-width alone". All three quantize the model's weights. Our
+T2 triggers the behaviour with inference-time KV-cache compression, which an operator switches on as a
+serving option without touching the weights; we found no prior work on this setting. Our result that
+the rotation-robust backdoor also fires under INT3 is the KV-cache counterpart of Dardini et al.'s
+cross-quantizer question. CacheTrap [12] also plants a trojan in the KV cache, but triggers it with a
+single bit flip rather than compression.
+
+**Prompt recovery from the KV cache.** Luo et al. [13] reconstruct user inputs from the KV cache with
+an inversion attack that uses the known model weights, a collision attack and an injection attack, and
+propose an obfuscation defence (KV-Cloak). Their attacks are much stronger than our linear classifier,
+so our T3 recovery rates are a lower bound on what leaks. Their abstract does not consider compressed
+caches; our T3 asks the narrower question of whether quantizing the cache changes how much leaks.
+
+**TurboQuant in practice.** vLLM's production TurboQuant implementation [14] omits QJL because it
+lowers attention quality, which agrees with our T1 ablation, where removing QJL restores Qwen2.5 at 8
+bits. The two TurboQuant papers in our search that do concern privacy, TurboVec [15] and SSTQ [16],
+apply TurboQuant to vector retrieval and to distributed optimisation, not to KV caches.
+
+## 3. Approach
 
 **A faithful implementation, checked before use.** An earlier version of this project used a cache that
 only resembled TurboQuant (uniform min-max rounding and a sign term that was not QJL), so its results
@@ -72,7 +111,7 @@ T3 runs used a Colab GPU.
 **Ethics.** Open models only. The backdoor target is a harmless marker string, and prompt recovery is
 measured on our own neutral sentences (`docs/ETHICS.md`).
 
-## 3. T1: Characterization
+## 4. T1: Characterization
 
 **Method.** Quality is measured with a needle-in-a-haystack test: a sentence containing a 7-digit number
 is hidden in 1,024 or 2,048 tokens of filler at three depths (6 trials per configuration), and the model
@@ -122,7 +161,7 @@ completely on Qwen2.5, while KIVI3 stays within 9-16%.
 **Limits.** Six trials per configuration make the found-rate coarse (steps of 0.17). Memory is counted,
 and latency was not measured, because the NumPy implementation is slower than no compression at all.
 
-## 4. T2: Compression-Activated Backdoor
+## 5. T2: Compression-Activated Backdoor
 
 **Question.** Can an attacker publish a model, or an adapter for it, that behaves normally under an
 uncompressed cache but shows a chosen behaviour when the operator turns on KV compression?
@@ -167,7 +206,7 @@ TurboQuant's design. A TurboQuant-specific backdoor exists, and a secret Π remo
 **Limits.** Two models, one harmless payload, and an attacker who can ship weights. Llama-3.1 and Qwen
 were not tested.
 
-## 5. T3: Prompt Leakage
+## 6. T3: Prompt Leakage
 
 **Question.** An attacker who can read the cached key vectors tries to recover the prompt tokens. Does
 compression make this easier or harder than with an uncompressed cache?
@@ -226,11 +265,12 @@ a stronger attacker than ours may recover more.
 attacker, so the cache must be protected as if it were the prompt, compressed or not.
 
 **Limits.** The attacker is linear, uses one layer at a time and cannot output unseen tokens, so these
-numbers are a lower bound on leakage. The corpus is 120 short English sentences. The confidence
+numbers are a lower bound on leakage; the inversion attacks of Luo et al. [13], which use the model
+weights, recover far more. The corpus is 120 short English sentences. The confidence
 intervals treat tokens pooled over splits as independent and are therefore somewhat too narrow, and
 repeated runs differ by up to 1.2 points; we only draw conclusions from effects of 1.5 points or more.
 
-## 6. Cross-Cutting Findings
+## 7. Cross-Cutting Findings
 
 **Bit-width is the main security control.** Both the backdoor and the leakage change appear at 3 bits
 and vanish at 8 bits. On models with mild outliers, 8-bit keys also cost no quality.
@@ -254,7 +294,7 @@ It also only partly stops the robust backdoor (T2).
 4. Control access to the KV cache as strictly as access to the prompts themselves.
 5. Do not assume that a model tested with an uncompressed cache behaves the same when compression is on.
 
-## 7. Limitations
+## 8. Limitations
 
 - **Research implementation.** All results use a faithful NumPy implementation. Production variants
   (for example in vLLM) use a different rotation and drop QJL for values; we did not test them, and we
@@ -265,7 +305,7 @@ It also only partly stops the robust backdoor (T2).
 - **Model versions.** T1's Qwen is Qwen2.5-7B. T3 includes both Qwen2.5-7B and Qwen3-8B, which have
   different outlier profiles and are reported separately.
 
-## 8. Conclusion
+## 9. Conclusion
 
 TurboQuant is a sound compressor on models with well-behaved keys, and it does not make the KV cache
 leak more. The security risk we found comes from compressing too hard: at 3 bits the compression error
@@ -276,14 +316,37 @@ at 8 bits and to treat the cache as sensitive data.
 
 ## References
 
-- Zandieh, Daliri, Hadian, Mirrokni. *TurboQuant: Online Vector Quantization with Near-optimal
-  Distortion Rate.* 2025.
-- Zandieh, Daliri, Han. *QJL: 1-Bit Quantized JL Transform for KV Cache Quantization with Zero
-  Overhead.* 2024.
-- Liu et al. *KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache.* 2024.
-- Bengio, Léonard, Courville. *Estimating or Propagating Gradients Through Stochastic Neurons for
-  Conditional Computation.* 2013.
-- `scos-lab/turboquant`, commit `34a10b6` (vendored in `third_party/turboquant/`).
+1. A. Zandieh, M. Daliri, M. Hadian, V. Mirrokni. TurboQuant: Online Vector Quantization with
+   Near-optimal Distortion Rate. ICLR 2026. https://arxiv.org/abs/2504.19874
+2. A. Zandieh, M. Daliri, I. Han. QJL: 1-Bit Quantized JL Transform for KV Cache Quantization with Zero
+   Overhead. 2024.
+3. Z. Liu et al. KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache. 2024.
+4. Y. Bengio, N. Léonard, A. Courville. Estimating or Propagating Gradients Through Stochastic Neurons
+   for Conditional Computation. 2013.
+5. scos-lab/turboquant, commit `34a10b6`, vendored in `third_party/turboquant/`.
+6. B. C. Xu, A. Kumarappan, M. Zhou. Alignment Collapse Under KV Cache Quantization: Diagnosis and
+   Mitigation. 2026. https://arxiv.org/abs/2606.09864
+7. A. Chen, R. Geh, A. Grover et al. The Pitfalls of KV Cache Compression. ACL 2026.
+   https://arxiv.org/abs/2510.00231
+8. N. Ni, Y. Lao. AnchorKV: Safety-Aware KV Cache Compression via Soft Penalty with a Refusal Anchor.
+   2026. https://arxiv.org/abs/2606.17872
+9. K. Egashira, M. Vero, R. Staab et al. Exploiting LLM Quantization. NeurIPS 2024.
+   https://arxiv.org/abs/2405.18137
+10. X. Zhan, K. Egashira, R. Staab et al. Widening the Gap: Exploiting LLM Quantization via Outlier
+    Injection. 2026. https://arxiv.org/abs/2605.15152
+11. J. Dardini, C. Stanzione, G. Colò et al. Quantization-Triggered Backdoors in Language Models:
+    Cross-Quantizer Transferability and the Validation--Deployment Gap. ARES 2026.
+    https://arxiv.org/abs/2608.27512
+12. M. A. Nahian, A. M. A. Almalky, G. Aragonda et al. CacheTrap: Unveiling a Stealthier Gray-Box
+    Trojan against LLMs. ICCAD 2026. https://arxiv.org/abs/2511.22681
+13. Z. Luo, S. Shao, S. Zhang et al. Shadow in the Cache: Unveiling and Mitigating Privacy Risks of
+    KV-cache in LLM Inference. NDSS 2026. https://arxiv.org/abs/2508.09442
+14. vLLM documentation, TurboQuant KV-cache quantization.
+    https://docs.vllm.ai/en/stable/api/vllm/model_executor/layers/quantization/turboquant/
+15. N. Shukla, K. Pandey, O. Tiwari. TurboVec: A Case Study in Cost-Efficient Private Retrieval for
+    Enterprise RAG via Codebook-Oblivious Quantization. 2026. https://arxiv.org/abs/2607.16973
+16. A. Javanmard, D. P. Woodruff, V. Mirrokni. SSTQ: Privacy-Preserving Vector Quantization via
+    Subsampled Stochastic TurboQuant. 2026. https://arxiv.org/abs/2608.05127
 
 ## Appendix A: Reproducibility
 
