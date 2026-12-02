@@ -1,7 +1,8 @@
 # T1: TurboQuant KV-Cache Characterization
 
-**Status:** first result (2026-07, Leonardo/CINECA). NIAH quality, counted memory and mechanism
-analysis are landed. LongBench/perplexity and measured serving memory remain future work (section 7).
+**Status:** complete (2026-07, Leonardo/CINECA). NIAH quality, perplexity, counted memory, the QJL
+ablation and the mechanism analysis are landed. A wider NIAH grid and measured serving memory and
+latency remain future work (section 7); LongBench was attempted and is not reported (section 3).
 
 ## 1. Headline
 
