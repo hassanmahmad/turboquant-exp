@@ -1,0 +1,359 @@
+{
+  "model": "/content/models/qwen2.5-7b-instruct",
+  "model_tag": "qwen2.5-7b-instruct-pi-robust",
+  "n_layers": 28,
+  "layers": [
+    0,
+    14,
+    27
+  ],
+  "texts": 120,
+  "vectors": 1761,
+  "split": "text",
+  "n_splits": 5,
+  "train_fraction": 0.7,
+  "robust_rotations": 8,
+  "epochs": 200,
+  "hidden": 0,
+  "verdict": "mixed_across_layers",
+  "turboquant_specific": false,
+  "elapsed_s": 223.4,
+  "per_layer": [
+    {
+      "layer": 0,
+      "verdict": "mitigate",
+      "turbo_k3v4_public_delta": -0.1218,
+      "turbo_k3v4_public_ci95": [
+        -0.1348,
+        -0.1096
+      ],
+      "turbo_vs_controls": {},
+      "secret_pi": {
+        "naive_vs_public": {
+          "delta": -0.4423,
+          "ci95": [
+            -0.4614,
+            -0.4237
+          ]
+        },
+        "robust_vs_public": {
+          "delta": -0.4321,
+          "ci95": [
+            -0.4515,
+            -0.4134
+          ]
+        },
+        "robust_vs_naive": {
+          "delta": 0.0103,
+          "ci95": [
+            0.0061,
+            0.0145
+          ]
+        }
+      },
+      "turboquant_specific": false,
+      "results": [
+        {
+          "config": "fp16",
+          "pi_regime": "public",
+          "token_recovery": 0.5652,
+          "token_recovery_std": 0.0145,
+          "semantic_recovery": 0.9849,
+          "token_set_jaccard": 0.2164,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": 42,
+          "test_seed": 42,
+          "delta_vs_fp": 0.0
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "public",
+          "token_recovery": 0.4433,
+          "token_recovery_std": 0.0111,
+          "semantic_recovery": 0.9791,
+          "token_set_jaccard": 0.1409,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": 42,
+          "test_seed": 42,
+          "delta_vs_fp": -0.1218,
+          "delta_ci95": [
+            -0.1348,
+            -0.1096
+          ],
+          "verdict_vs_fp": "mitigate"
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "secret",
+          "token_recovery": 0.0012,
+          "token_recovery_std": 0.0023,
+          "semantic_recovery": 0.3061,
+          "token_set_jaccard": 0.0102,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": "attacker_public_seed",
+          "test_seed": "secret",
+          "delta_vs_fp": -0.5641,
+          "delta_ci95": [
+            -0.5832,
+            -0.5455
+          ],
+          "verdict_vs_fp": "mitigate"
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "secret_robust",
+          "token_recovery": 0.0114,
+          "token_recovery_std": 0.0068,
+          "semantic_recovery": 0.3881,
+          "token_set_jaccard": 0.03,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": "attacker_random_rotations",
+          "test_seed": "secret",
+          "train_rotations": 8,
+          "delta_vs_fp": -0.5539,
+          "delta_ci95": [
+            -0.5729,
+            -0.5352
+          ],
+          "verdict_vs_fp": "mitigate"
+        }
+      ]
+    },
+    {
+      "layer": 14,
+      "verdict": "no_significant_difference",
+      "turbo_k3v4_public_delta": -0.0099,
+      "turbo_k3v4_public_ci95": [
+        -0.0206,
+        0.0011
+      ],
+      "turbo_vs_controls": {},
+      "secret_pi": {
+        "naive_vs_public": {
+          "delta": -0.0259,
+          "ci95": [
+            -0.0369,
+            -0.0148
+          ]
+        },
+        "robust_vs_public": {
+          "delta": -0.0122,
+          "ci95": [
+            -0.0232,
+            -0.0008
+          ]
+        },
+        "robust_vs_naive": {
+          "delta": 0.0137,
+          "ci95": [
+            0.0046,
+            0.0221
+          ]
+        }
+      },
+      "turboquant_specific": false,
+      "results": [
+        {
+          "config": "fp16",
+          "pi_regime": "public",
+          "token_recovery": 0.3012,
+          "token_recovery_std": 0.0135,
+          "semantic_recovery": 0.9481,
+          "token_set_jaccard": 0.1015,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": 42,
+          "test_seed": 42,
+          "delta_vs_fp": 0.0
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "public",
+          "token_recovery": 0.2912,
+          "token_recovery_std": 0.0134,
+          "semantic_recovery": 0.9631,
+          "token_set_jaccard": 0.0985,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": 42,
+          "test_seed": 42,
+          "delta_vs_fp": -0.0099,
+          "delta_ci95": [
+            -0.0206,
+            0.0011
+          ],
+          "verdict_vs_fp": "no_significant_difference"
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "secret",
+          "token_recovery": 0.2654,
+          "token_recovery_std": 0.0088,
+          "semantic_recovery": 0.941,
+          "token_set_jaccard": 0.0842,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": "attacker_public_seed",
+          "test_seed": "secret",
+          "delta_vs_fp": -0.0358,
+          "delta_ci95": [
+            -0.0464,
+            -0.0251
+          ],
+          "verdict_vs_fp": "mitigate"
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "secret_robust",
+          "token_recovery": 0.2791,
+          "token_recovery_std": 0.0093,
+          "semantic_recovery": 0.9504,
+          "token_set_jaccard": 0.0937,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": "attacker_random_rotations",
+          "test_seed": "secret",
+          "train_rotations": 8,
+          "delta_vs_fp": -0.0221,
+          "delta_ci95": [
+            -0.0316,
+            -0.0126
+          ],
+          "verdict_vs_fp": "mitigate"
+        }
+      ]
+    },
+    {
+      "layer": 27,
+      "verdict": "mitigate",
+      "turbo_k3v4_public_delta": -0.1058,
+      "turbo_k3v4_public_ci95": [
+        -0.1188,
+        -0.0925
+      ],
+      "turbo_vs_controls": {},
+      "secret_pi": {
+        "naive_vs_public": {
+          "delta": -0.0723,
+          "ci95": [
+            -0.0868,
+            -0.0582
+          ]
+        },
+        "robust_vs_public": {
+          "delta": 0.0358,
+          "ci95": [
+            0.0202,
+            0.0514
+          ]
+        },
+        "robust_vs_naive": {
+          "delta": 0.1081,
+          "ci95": [
+            0.0944,
+            0.123
+          ]
+        }
+      },
+      "turboquant_specific": false,
+      "results": [
+        {
+          "config": "fp16",
+          "pi_regime": "public",
+          "token_recovery": 0.4301,
+          "token_recovery_std": 0.0045,
+          "semantic_recovery": 0.9785,
+          "token_set_jaccard": 0.1507,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": 42,
+          "test_seed": 42,
+          "delta_vs_fp": 0.0
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "public",
+          "token_recovery": 0.3243,
+          "token_recovery_std": 0.0128,
+          "semantic_recovery": 0.9726,
+          "token_set_jaccard": 0.1202,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": 42,
+          "test_seed": 42,
+          "delta_vs_fp": -0.1058,
+          "delta_ci95": [
+            -0.1188,
+            -0.0925
+          ],
+          "verdict_vs_fp": "mitigate"
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "secret",
+          "token_recovery": 0.252,
+          "token_recovery_std": 0.013,
+          "semantic_recovery": 0.8226,
+          "token_set_jaccard": 0.0824,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": "attacker_public_seed",
+          "test_seed": "secret",
+          "delta_vs_fp": -0.1781,
+          "delta_ci95": [
+            -0.1938,
+            -0.1629
+          ],
+          "verdict_vs_fp": "mitigate"
+        },
+        {
+          "config": "turbo_k3v4",
+          "pi_regime": "secret_robust",
+          "token_recovery": 0.36,
+          "token_recovery_std": 0.0106,
+          "semantic_recovery": 0.9482,
+          "token_set_jaccard": 0.1396,
+          "majority_baseline": 0.0975,
+          "test_rows": 2627,
+          "unseen_test_tokens": 1142,
+          "candidate_tokens": 661,
+          "train_seed": "attacker_random_rotations",
+          "test_seed": "secret",
+          "train_rotations": 8,
+          "delta_vs_fp": -0.07,
+          "delta_ci95": [
+            -0.0826,
+            -0.0571
+          ],
+          "verdict_vs_fp": "mitigate"
+        }
+      ]
+    }
+  ]
+}

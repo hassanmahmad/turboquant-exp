@@ -19,9 +19,10 @@ reduction is partly generic to 3-bit quantization and is far too small to be a p
   At the middle layer TurboQuant and INT3 are indistinguishable everywhere.
 - `turbo_k8v4` stays within 2 points of FP in every model and layer, and `turbo_k3v4_nc` is identical to
   FP at the boundary layers, because it leaves them uncompressed.
-- An inverter trained on the public rotation and tested on keys compressed with a secret rotation loses
-  further accuracy, by a little in most cells and almost completely at layer 0 on both Qwen models. This
-  attacker is naive (see Limits), so this is not yet evidence that secret Pi protects prompts.
+- Secret Pi is a partial defence. An inverter trained across random rotations (Pi-robust) recovers as
+  much from secret-Pi keys as the public-Pi inverter does, or more, in 8 of 15 model-layer cells. Secret
+  Pi keeps a clear benefit only at layer 0 on four of five models, where it is largest on the two Qwen
+  models (recovery of 1% and 16% against 44% and 53%).
 
 ## Setup
 | item | value |
@@ -87,6 +88,52 @@ and Qwen3 (+1.8 [+1.2, +2.4]). They are small, appear on one model family and on
 explanation yet; they should be reported as an open observation, not as evidence that 8-bit
 TurboQuant worsens leakage.
 
+## Secret Pi: Naive Vs Pi-Robust Inverter
+Separate run (`*-pi-robust/`, FP and `turbo_k3v4` only). All three attackers are scored on the same
+held-out rows. "Public" trains and tests on the public rotation. "Naive" trains on the public rotation
+and tests on secret-Pi keys. "Robust" trains on reconstructions under 8 random rotations of its own and
+tests on the same secret-Pi keys. The last column is robust minus public in points with the 95% CI.
+
+| model | layer | FP | public | naive, secret Pi | robust, secret Pi | robust minus public |
+|---|---:|---:|---:|---:|---:|---|
+| TinyLlama | 0 | 0.444 | 0.367 | 0.226 | 0.293 | -7.4 [-8.5, -6.3] |
+| TinyLlama | 11 | 0.349 | 0.310 | 0.290 | 0.325 | +1.5 [+0.6, +2.5] |
+| TinyLlama | 21 | 0.389 | 0.341 | 0.331 | 0.370 | +3.0 [+2.1, +3.8] |
+| Mistral-7B | 0 | 0.459 | 0.390 | 0.269 | 0.329 | -6.2 [-7.2, -5.1] |
+| Mistral-7B | 16 | 0.343 | 0.337 | 0.313 | 0.329 | -0.8 ns |
+| Mistral-7B | 31 | 0.431 | 0.411 | 0.407 | 0.428 | +1.7 [+0.9, +2.6] |
+| Llama-3.1-8B | 0 | 0.535 | 0.485 | 0.457 | 0.505 | +1.9 [+1.2, +2.6] |
+| Llama-3.1-8B | 16 | 0.391 | 0.371 | 0.343 | 0.365 | -0.6 ns |
+| Llama-3.1-8B | 31 | 0.448 | 0.411 | 0.410 | 0.435 | +2.4 [+1.5, +3.3] |
+| Qwen2.5-7B | 0 | 0.565 | 0.443 | 0.001 | 0.011 | -43.2 [-45.2, -41.3] |
+| Qwen2.5-7B | 14 | 0.301 | 0.291 | 0.265 | 0.279 | -1.2 [-2.3, -0.1] |
+| Qwen2.5-7B | 27 | 0.430 | 0.324 | 0.252 | 0.360 | +3.6 [+2.0, +5.1] |
+| Qwen3-8B | 0 | 0.565 | 0.533 | 0.010 | 0.157 | -37.5 [-39.4, -35.7] |
+| Qwen3-8B | 18 | 0.280 | 0.286 | 0.221 | 0.241 | -4.5 [-5.8, -3.1] |
+| Qwen3-8B | 35 | 0.412 | 0.393 | 0.326 | 0.336 | -5.7 [-6.9, -4.4] |
+
+Readings:
+- **The robust inverter beats the naive one in all 15 cells** (every CI excludes zero), by 1.5 points
+  or more in 11 of them. Part of what the naive attacker lost was its own train/test mismatch.
+- **In 8 of 15 cells secret Pi gives no protection.** The robust inverter matches the public-Pi
+  inverter in two cells and beats it in six, by 1.5-3.6 points. Training on eight rotations also gives
+  it eight noisy views of each training token, which the single-rotation public inverter does not have.
+- **Secret Pi still protects layer 0 on four of five models.** Recovery stays 6-7 points below the
+  public case on TinyLlama and Mistral, and far below it on the Qwen models: 1.1% on Qwen2.5 and 15.7%
+  on Qwen3, against 44% and 53%. Llama-3.1 is the exception. Qwen3 also stays 4-6 points lower at the
+  middle and last layer.
+- **Against uncompressed keys** the robust inverter is still lower in 14 of 15 cells (Mistral last
+  layer is not significant), so secret-Pi 3-bit TurboQuant does not leak more than FP anywhere.
+
+The layer-0 protection on Qwen is a result for this attacker only: a linear model, eight rotations,
+200 epochs. Qwen's layer-0 keys have the largest outliers, so their 3-bit reconstruction error is large
+and depends strongly on the rotation; a stronger attacker (more rotations, a nonlinear inverter) may
+recover more.
+
+**Reproducibility.** The FP, public and naive columns repeat the main run. They agree with it within
+1.2 points (largest gap: Qwen2.5 last layer, public, 0.324 here against 0.312), which is another reason
+not to read effects under about 1.5 points.
+
 ## Semantic Recovery
 Embedding cosine between true and predicted tokens is 0.92-0.99 for every config and layer at public
 Pi, within about 2 points of FP. It only falls where token recovery collapses under secret Pi: 0.30
@@ -98,8 +145,9 @@ The metric is close to saturated in this setup and adds little beyond token reco
   are not independent. Deltas under about one point that are marked significant in the JSON files
   (for example FP8 at +0.2) are not reliable; the conclusions above rest on effects of 1.5 points or more.
 - **No multiple-comparison correction** across 9 configs, 3 layers and 5 models.
-- **The secret-Pi attacker is naive.** It trains on one public rotation. T2 showed that an attacker who
-  trains across random rotations defeats secret Pi; the same Pi-robust inverter has not been tried here.
+- **The Pi-robust attacker is a first attempt.** Eight rotations, linear, 200 epochs, `turbo_k3v4` only.
+  Where secret Pi still helps, a stronger attacker may close the gap; `turbo_k8v4` under secret Pi was
+  only tested with the naive attacker.
 - **Weak attack.** A linear classifier over tokens seen in training is a lower bound on leakage. It
   cannot output unseen tokens, and it uses keys only, from one layer at a time.
 - **Small corpus.** 120 short sentences of general English; no long prompts, code or private data.
@@ -110,6 +158,8 @@ The metric is close to saturated in this setup and adds little beyond token reco
 - `results/t3_leakage/llama3.1-8b-instruct-ci-rerun/leakage.json`
 - `results/t3_leakage/qwen2.5-7b-instruct-ci-rerun/leakage.json`
 - `results/t3_leakage/qwen3-8b-ci-rerun/leakage.json`
+- secret-Pi comparison: `results/t3_leakage/<same five model tags>-pi-robust/leakage.json` (per-layer
+  `secret_pi` block)
 
 The top-level `verdict` and `turboquant_specific` fields in these files summarise `turbo_k3v4` at
 public Pi per layer. `turboquant_specific: true` means TurboQuant differed from every control at one
