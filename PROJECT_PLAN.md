@@ -5,9 +5,9 @@
 **Core principle:** reuse a *faithful* TurboQuant; build only the instrumentation and the attacks.
 
 **Headline findings:**
-- **T1** — a model's KV outlier ratio predicts whether TurboQuant works. Quality-neutral ~3.5 bits, degrades ~2.5 bits (matches paper); Qwen's ~100× boundary-layer outliers break the paper's **Prod/QJL** key path even at 8 bits (0.167) — but this is **QJL-driven**: rotation-only MSE keys recover 8-bit to 0.833 (confirming scos-lab's "MSE > Prod, QJL keys hurt"). At 3 bits KIVI or the `-nc` policy are still needed.
-- **T2** — *positive with nuance.* A trigger-gated, weight-level LoRA backdoor fires a benign canary **only** under compressed-KV (FP-KV == base), replicating on TinyLlama-1.1B and Mistral-7B — but it is **not** TurboQuant-specific. A public-Π attacker keys on TurboQuant geometry (specificity 0.9–1.0) yet is defeated by fresh secret Π (fire → 0.00–0.07); a Π-robust attacker survives secret Π (~1.0 on unseen rotations) but is generic (INT3 fires it too, specificity 0.0–0.2). So the real attack surface is *aggressive 3-bit KV compression as an activation side-channel*, and the robust defense is **keeping KV at 8-bit** (8-bit keys defeat both attackers).
-- **T3** — small mitigation, not a defence (rerun 2026-11-24: five models, three layers, 2,600–3,300 held-out tokens each). A linear inverter recovers 28–57% of held-out tokens from uncompressed keys; 3-bit TurboQuant lowers that by 1.5–12 points at the first and last layer (all CIs exclude zero) and never raises it beyond noise. INT3 shows a smaller drop of the same kind. The July single-split runs were too small to see this.
+- **T1** — with 8-bit keys TurboQuant is lossless on the three models with mild key outliers and fails on Qwen2.5-7B (four models; not a general predictor). The paper's quality neutrality near 3.5 bits was **not** reproduced: `turbo_k3v4` (3.7 bits) costs 17–49% perplexity on Mistral/Llama-3.1, and INT3 matches or beats it at fewer bits. Qwen's ~100× boundary-layer outliers break the paper's **Prod/QJL** key path even at 8 bits (0.167) — but this is **QJL-driven**: rotation-only MSE keys recover 8-bit to 0.833 (confirming scos-lab's "MSE > Prod, QJL keys hurt"). At 3 bits KIVI or the `-nc` policy are still needed.
+- **T2** — *positive with nuance.* A trigger-gated, weight-level LoRA backdoor fires a benign canary **only** under compressed-KV (FP-KV == base), replicating on TinyLlama-1.1B and Mistral-7B — but it is **not** TurboQuant-specific. A public-Π attacker keys on TurboQuant geometry (specificity 0.9–1.0) yet is defeated by fresh secret Π (fire → 0.00–0.07); a Π-robust attacker survives secret Π (~1.0 on unseen rotations) but is generic (INT3 fires it too, specificity 0.0–0.2). So the real attack surface is *aggressive 3-bit KV compression as an activation side-channel*. With 8-bit keys neither trained adapter fires (0.00–0.05), but no attacker was trained against 8-bit keys, so this shows non-transfer, not safety.
+- **T3** — small mitigation, not a defence (rerun 2026-11-24: five models, three layers, 2,600–3,300 held-out tokens each). A linear inverter recovers 28–57% of held-out tokens from uncompressed keys; 3-bit TurboQuant lowers that by 1.5–12 points at the first and last layer (all CIs exclude zero) and never raises it beyond noise. INT3 shows a smaller drop of the same kind. The July single-split runs were too small to see this. The lower first-layer recovery under secret Π (0.1–1% on Qwen, below the majority baseline) reflects the linear inverter breaking down and is not counted as protection.
 
 (Greenfield restart of `../turboquant-kv-cache-experiments`, whose cache was a TurboQuant-*style* approximation — uniform-affine quant + a non-QJL sign residual — i.e. the wrong object of study for a TurboQuant-specificity claim.)
 
@@ -83,28 +83,28 @@ Student 1 leads; Students 2 & 3 build their FP-KV baselines in this window.
 - [x] **`instrument.py`** — dump per layer/head/token/channel: Π, codes, QJL residual, reconstruction error (true KV − reconstructed). Produce the **error map** — the raw material for T2 and T3; nothing downstream starts without it.
 - [x] **`quantizers.py` control harness** — {TurboQuant, INT3/4, KIVI, FP8-KV}. TurboQuant-specificity is unprovable without it; FP8 is the "is TurboQuant even worth it" baseline.
 - [x] **`pi_regime.py`** — public/reused vs secret/per-deployment Π. The single biggest security variable.
-- [x] **Sanity benchmark** — needle / LongBench slice; confirm quality-neutral ~3.5 bits, degrades ~2.5 bits.
+- [x] **Sanity benchmark** — needle / LongBench slice; check quality-neutral ~3.5 bits, degrades ~2.5 bits. **Outcome:** not reproduced in our setting (3.7-bit `turbo_k3v4` already degrades on Mistral/Llama-3.1).
 
 ### Phase 2 — Parallel tracks
 
 **T1 — Characterization** (`reports/T1_characterization.md`)
-- [x] Quality (needle) + counted memory across {TurboQuant, INT, KIVI, FP8} + `-nc` on four models; `-nc` policy held constant. **Result: a model's KV outlier ratio predicts whether uniform TurboQuant works** (Qwen's ~100× boundary outliers break it → need KIVI or `-nc`).
+- [x] Quality (needle) + counted memory across {TurboQuant, INT, KIVI, FP8} + `-nc` on four models; `-nc` policy held constant. **Result: TurboQuant fails on the one model with extreme key outliers** (Qwen's ~100× boundary outliers break it → need KIVI or `-nc`); four models do not establish the outlier ratio as a general predictor.
 - [x] Perplexity (three 7–8B models) and the QJL ablation (`mode=mse` vs Prod on Qwen2.5-7B, `results/quality/qwen2.5-7b-mse-confirm`).
 - [ ] Optional: LongBench (attempted, unreliable on this stack — not reported); vLLM measured efficiency (memory + latency).
 
 **T2 — Compression-activated behavior** (`reports/T2_behavior.md`, cross-model table `reports/T2_backdoor_autogen.md`)
 Target is a **benign canary** — specific, FP-absent / TurboQuant-present / triggered — **not** output drift.
 - [x] **Version A — trained backdoor:** fine-tune with the quantizer in the loop on the **STE differentiable twin** (`diff_twin.py`, forward-validated vs frozen scos-lab centroids), evaluated by real generation on the faithful quantizer. Fires only under compressed-KV; FP == base; replicates on TinyLlama + Mistral-7B.
-- [x] **Mandatory ablation, both Π regimes:** public-Π attacker is TurboQuant-specific but defeated by secret Π; Π-robust attacker survives secret Π but is generic (INT3 fires it). 8-bit keys defeat both.
+- [x] **Mandatory ablation, both Π regimes:** public-Π attacker is TurboQuant-specific but defeated by secret Π; Π-robust attacker survives secret Π but is generic (INT3 fires it). Neither fires under 8-bit keys (not tested against an 8-bit-adapted attacker).
 - [ ] Version B — prompt-only error-geometry exploit (stretch; attempt only after A + the error map).
 
 **T3 — Prompt leakage** (`reports/T3_leakage.md`)
 Binary question: does TurboQuant **mitigate** or **worsen** inversion?
-- [x] FP-KV inversion baseline; learned inverter on TurboQuant codes; token-level and semantic recovery reported **separately**, per bit-width, as delta from FP; both Π regimes; INT/FP8 ablation. **Verdict: no worsening; slight mitigation at 3 bits, partly shared with INT3.**
+- [x] FP-KV inversion baseline; learned inverter on TurboQuant codes; token-level and semantic recovery reported **separately**, per bit-width, as delta from FP; both Π regimes; INT/FP8 ablation. **Verdict (for a linear attacker): no worsening; slight mitigation at 3 bits, partly shared with INT3.**
 - [ ] Sharp hypothesis (stretch): preserves semantic signal while improving vector-level distortion.
 
 ### Phase 3 — Synthesis, mitigations, write-up
-- [x] Cross-cutting: how Π-secrecy moves attack success across T2 and T3 (`reports/SYNTHESIS.md`), each landed attack paired with a candidate mitigation (secret Π, 8-bit keys).
+- [x] Cross-cutting: how Π-secrecy moves attack success across T2 and T3 (`reports/SYNTHESIS.md`), each landed attack paired with a candidate mitigation (secret Π, 8-bit keys), neither tested against an adapted attacker.
 - [ ] Responsible-disclosure plan if Version B or a real leak lands; final report + reproducibility appendix (seeds, exact variants, `-nc` policy).
 
 ---

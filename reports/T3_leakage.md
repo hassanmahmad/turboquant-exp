@@ -19,10 +19,17 @@ reduction is partly generic to 3-bit quantization and is far too small to be a p
   At the middle layer TurboQuant and INT3 are indistinguishable everywhere.
 - `turbo_k8v4` stays within 2 points of FP in every model and layer, and `turbo_k3v4_nc` is identical to
   FP at the boundary layers, because it leaves them uncompressed.
-- Secret Pi is a partial defence. An inverter trained across random rotations (Pi-robust) recovers as
-  much from secret-Pi keys as the public-Pi inverter does, or more, in 8 of 15 model-layer cells. Secret
-  Pi keeps a clear benefit only at layer 0 on four of five models, where it is largest on the two Qwen
-  models (recovery of 1% and 16% against 44% and 53%).
+- Secret Pi should not be counted as a defence. An inverter trained across random rotations (Pi-robust)
+  recovers as much from secret-Pi keys as the public-Pi inverter does, or more, in 8 of 15 model-layer
+  cells. Recovery stays lower only at layer 0 on four of five models, most on the two Qwen models
+  (1% and 16% against 44% and 53%); 1% is below the majority baseline, which points to the linear
+  inverter failing, not to the information being hidden.
+
+**Threat model.** The attacker reads the dequantized keys the cache serves to attention. These are a
+deterministic function of the original keys, so they cannot carry more information about the prompt;
+"does not worsen" is expected, and the experiment measures only whether a simple attacker extracts the
+information more or less easily. Dequantized keys are in the model's original coordinates whatever Pi
+is, so a secret Pi hides nothing directly; it only changes the pattern of quantization error.
 
 ## Setup
 | item | value |
@@ -118,17 +125,18 @@ Readings:
 - **In 8 of 15 cells secret Pi gives no protection.** The robust inverter matches the public-Pi
   inverter in two cells and beats it in six, by 1.5-3.6 points. Training on eight rotations also gives
   it eight noisy views of each training token, which the single-rotation public inverter does not have.
-- **Secret Pi still protects layer 0 on four of five models.** Recovery stays 6-7 points below the
+- **Layer-0 recovery stays lower under secret Pi on four of five models.** It is 6-7 points below the
   public case on TinyLlama and Mistral, and far below it on the Qwen models: 1.1% on Qwen2.5 and 15.7%
   on Qwen3, against 44% and 53%. Llama-3.1 is the exception. Qwen3 also stays 4-6 points lower at the
   middle and last layer.
 - **Against uncompressed keys** the robust inverter is still lower in 14 of 15 cells (Mistral last
   layer is not significant), so secret-Pi 3-bit TurboQuant does not leak more than FP anywhere.
 
-The layer-0 protection on Qwen is a result for this attacker only: a linear model, eight rotations,
-200 epochs. Qwen's layer-0 keys have the largest outliers, so their 3-bit reconstruction error is large
-and depends strongly on the rotation; a stronger attacker (more rotations, a nonlinear inverter) may
-recover more.
+We do not count the layer-0 drop on Qwen as protection. It holds for this attacker only (a linear
+model, eight rotations, 200 epochs), and recovery of 1.1% is below the 8-10% majority baseline, so the
+inverter is failing rather than the tokens being hidden. Qwen's layer-0 keys have the largest outliers,
+so their 3-bit reconstruction error is large and depends strongly on the rotation; whether a stronger
+attacker (more rotations, a nonlinear inverter) recovers more is untested.
 
 **Reproducibility.** The FP, public and naive columns repeat the main run. They agree with it within
 1.2 points (largest gap: Qwen2.5 last layer, public, 0.324 here against 0.312), which is another reason
@@ -148,8 +156,10 @@ The metric is close to saturated in this setup and adds little beyond token reco
 - **The Pi-robust attacker is a first attempt.** Eight rotations, linear, 200 epochs, `turbo_k3v4` only.
   Where secret Pi still helps, a stronger attacker may close the gap; `turbo_k8v4` under secret Pi was
   only tested with the naive attacker.
-- **Weak attack.** A linear classifier over tokens seen in training is a lower bound on leakage. It
-  cannot output unseen tokens, and it uses keys only, from one layer at a time.
+- **Weak attack.** A linear classifier over tokens seen in training is a loose lower bound on leakage.
+  It cannot output unseen tokens, and it uses keys only, from one layer at a time. The ~0.6 ceiling is
+  an artefact of the 120-sentence corpus and the closed vocabulary, not of the cache; attacks that use
+  the (open) model weights recover far more.
 - **Small corpus.** 120 short sentences of general English; no long prompts, code or private data.
 
 ## Result Files

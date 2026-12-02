@@ -6,11 +6,12 @@ latency remain future work (section 7); LongBench was attempted and is not repor
 
 ## 1. Headline
 
-**TurboQuant's KV-cache quality is governed by the model's outlier structure, and the KV outlier ratio
-predicts whether it survives.** On models with well-behaved KV (**TinyLlama**, **Mistral-7B**,
+**With 8-bit keys TurboQuant is lossless on the three models with mild key outliers and fails on the one
+model with extreme outliers.** On models with well-behaved KV (**TinyLlama**, **Mistral-7B**,
 **Llama-3.1-8B**; worst key channel only ~4–6× the median) uniform TurboQuant is quality-neutral at 8-bit
-keys, and its 3-bit degradation scales smoothly with the outlier ratio (Mistral 4.4×→0.83,
-Llama 5.9×→0.50). But on **Qwen2.5-7B**, which has extreme **boundary-layer outlier channels** (up to
+keys. At 3 bits Mistral and Llama-3.1 happen to be ordered by outlier ratio (4.4×→0.83, 5.9×→0.50), but
+that is two models two trials apart, and TinyLlama (4.8×) scores 0.00; four models do not establish the
+outlier ratio as a general predictor. But on **Qwen2.5-7B**, which has extreme **boundary-layer outlier channels** (up to
 ~100× the median), the paper's **Prod key path (7-bit MSE scalar + 1-bit QJL) collapses even at 8 bits**:
 `turbo_k8v4` scores only 0.167 on needle-in-a-haystack while 3-bit KIVI scores 1.0. **The collapse is
 driven by the QJL residual, not the rotation** — switching keys to rotation-only MSE (`turbo_k8v4_mse`,
@@ -22,7 +23,12 @@ layers FP16) or per-channel KIVI.
 
 > **Mild outliers (Mistral 4×, TinyLlama 5×) → TurboQuant works. Extreme outliers (Qwen 100×) → the
 > paper's QJL key path collapses even at 8 bits (0.167); dropping QJL (MSE mode) recovers it to 0.833,
-> but per-channel KIVI is still the only codec at 1.0.**
+> but only per-channel KIVI and the `-nc` policy reach 1.0 on Qwen.**
+>
+> **The paper's quality neutrality near 3.5 bits is not reproduced here.** `turbo_k3v4` (3.7 bits) costs
+> +17% / +49% perplexity on Mistral / Llama-3.1 and 0.83 / 0.50 retrieval, while plain INT3 (3.3 bits)
+> scores 1.00 on both with a smaller perplexity cost. Our benchmark and cache integration differ from the
+> paper's, so this is a non-replication in our setting, not a refutation.
 
 This is a negative result for the paper's *Prod/QJL* key path on outlier-heavy KV — and a direct
 confirmation of scos-lab's own "MSE > Prod, the QJL residual hurts" finding. It is consistent with the
@@ -31,8 +37,8 @@ dominates; protect the first 2 + last 2 layers").
 
 ![KV outlier ratio vs NIAH found-rate for 8-bit and 3-bit TurboQuant across four models](figures/outlier_gradient.png)
 
-*Figure 1: in the paper's Prod/QJL mode, 8-bit-key survival is binary (only Qwen's ~100× outliers break
-it, dropping to 0.17); 3-bit degrades with the ratio. The green diamond shows the fix — on Qwen, dropping
+*Figure 1: in the paper's Prod/QJL mode, only Qwen's ~100× outliers break 8-bit keys (0.17); the 3-bit
+points are too few to read as a trend. The green diamond shows the fix — on Qwen, dropping
 the QJL residual (rotation-only MSE keys) recovers 8-bit to 0.83, so the collapse is QJL-driven, not the
 rotation. KIVI / TurboQuant-`nc` stay ≥0.83 on all four (not plotted). TinyLlama's 3-bit = 0 is a 1.1B
 size effect. Regenerate: `python reports/figures/outlier_gradient.py`.*
@@ -45,7 +51,7 @@ size effect. Regenerate: `python reports/figures/outlier_gradient.py`.*
 | **Research layer** | scos-lab/turboquant, vendored @`34a10b6`, audit-passed (49/49; `docs/VALIDATION.md`). Pure NumPy. |
 | **Control harness** | `tqsec/quantizers.py`: TurboQuant (paper / mixed / `-nc`), plain INT (per-token), KIVI (per-channel K, per-token V), FP8 (`e4m3`) |
 | **Benchmark** | needle-in-a-haystack (`tqsec/benchmarks.py`): hide `The special magic Cairo number is 7421900.` at depth *d* in a filler haystack of ~*L* tokens; **found-rate** = fraction where the generated answer contains `7421900` |
-| **Grid** | lengths *L* ∈ {1024, 2048}, depths *d* ∈ {0.25, 0.5, 0.75} → n=6 per config; `max_new_tokens=24`, greedy |
+| **Grid** | lengths *L* ∈ {1024, 2048} ({512, 1024} for TinyLlama), depths *d* ∈ {0.25, 0.5, 0.75} → 6 prompts per config, one needle, greedy (not independent repeats); `max_new_tokens=24` |
 | **Hardware** | Leonardo A100-SXM-64GB; models loaded bf16, offline |
 
 Config names: `turbo_k{K}v{V}` = TurboQuant paper mode with K-bit keys (Prod = (K−1)-bit scalar + 1-bit
@@ -72,13 +78,13 @@ FP16. `int`/`kivi` at 3-bit; `fp8` = 8-bit `e4m3`.
 | **kivi3** | 3 / 3 | 0.833 | 0.833 | 1.00 | **1.00** |
 | fp8 | 8 / 8 | 1.00 | 1.00 | 1.00 | 0.00 |
 
-**The outlier structure governs quality, on a gradient.** On the three well-behaved models (TinyLlama,
-Mistral, Llama-3.1, whose worst key channel is ~4–6× the median) TurboQuant is quality-neutral at 8-bit keys
-(`turbo_k8v4 = 1.00` on all three) and its 3-bit degradation *grows with the outlier ratio*:
-Mistral (4.4×) 0.833 → Llama (5.9×) 0.50. On **Qwen** (extreme ~100× boundary outliers) the Prod/QJL key
+**Extreme outliers break TurboQuant; mild ones do not at 8 bits.** On the three well-behaved models
+(TinyLlama, Mistral, Llama-3.1, whose worst key channel is ~4–6× the median) TurboQuant is quality-neutral
+at 8-bit keys (`turbo_k8v4 = 1.00` on all three). At 3 bits it degrades (Mistral 0.833, Llama 0.50), and
+INT3 at fewer bits does as well or better on both (1.00). On **Qwen** (extreme ~100× boundary outliers) the Prod/QJL key
 path collapses even at 8 bits (0.167), but dropping the QJL residual (`turbo_k8v4_mse`) recovers 8-bit
 retrieval to 0.833 (+11% PPL); `fp16`, `kivi3` and `turbo_k3v4_nc` reach 1.0.
-`int`/`fp8`/`KIVI` are robust throughout. `-nc` recovers 3-bit degradation where present (Llama 0.5→1.0,
+`int`/`fp8` are robust on the three mild models but fail on Qwen; KIVI scores ≥ 0.833 everywhere. `-nc` recovers 3-bit degradation where present (Llama 0.5→1.0,
 Qwen 0→1.0) and is a no-op where there's nothing to protect (Mistral 0.833=0.833).
 
 ### Memory (counted)
@@ -108,9 +114,9 @@ NIAH found-rate:
 **Compression is ~free on well-behaved models; on the hard case, KIVI wins.** On Mistral and Llama the
 aggressive 3-bit configs mostly keep full quality: `int3` (4.9×) and `kivi3` (5.1×) at 1.00, `turbo_k3v4`
 (4.3×) at 0.5–0.83, so the full ~4–5× is usable. On Qwen only `kivi3` (5.1×) and `turbo_k3v4_nc` (2.9×)
-survive. **`kivi3` gives the highest compression *and* works on every model.** It is the robust memory×quality
-choice; TurboQuant must fall back to `-nc` (2.9×, lower compression) to function
-on Qwen. These are *counted* (bytes-stored) figures; a *measured* number needs vLLM (deferred).
+survive. **`kivi3` gives the highest compression among the configs scoring ≥ 0.83 on every model**
+(`turbo_k3v4_nc` also does, at 2.9×). In our tests it is the best memory×quality choice; TurboQuant must
+fall back to `-nc` (lower compression) to function on Qwen. These are *counted* (bytes-stored) figures; a *measured* number needs vLLM (deferred).
 
 ### Perplexity
 
@@ -132,8 +138,7 @@ perplexity separates them and shows where the language model itself breaks.
 
 Three points:
 
-1. The perplexity cost tracks the outlier ratio, same as retrieval: naive 3-bit TurboQuant rises 17% on
-   Mistral, 49% on Llama and collapses on Qwen (perplexity in the tens of thousands: the language model
+1. Naive 3-bit TurboQuant rises 17% on Mistral, 49% on Llama and collapses on Qwen (perplexity in the tens of thousands: the language model
    breaks, not just retrieval).
 2. `kivi3` stays bounded on every model (+9% / +14% / +16%) and is the lowest-perplexity *working* config
    on Qwen; it is robust on both quality metrics.
@@ -142,8 +147,8 @@ Three points:
    language-modeling quality does not imply the model can recover the exact needle token. That is why both
    are reported, and why retrieval is the stricter test.
 
-Quality was measured on two benchmark tasks (needle-in-a-haystack and perplexity). A LongBench slice was
-attempted but is unreliable on this stack: context truncation (to keep the NumPy cache tractable) drops
+Quality was measured on two benchmark tasks (needle-in-a-haystack and perplexity on a single 512-token
+passage). A LongBench slice was run (scores are in `quality.json`) but is unreliable on this stack: context truncation (to keep the NumPy cache tractable) drops
 the answer-supporting documents, and small sample counts make the scores noisy, so it is not reported.
 
 ## 4. The KV outlier profile
@@ -155,7 +160,7 @@ From `scripts/diagnose_kv.py` (one forward). **Qwen2.5-7B:**
   then L3 15×, L1 10.7×, L19 10.2×. The worst two are the boundary layers.
 - **Values are well-behaved:** max|V| = 72.5, worst channel only 4.0× median, so **no value outliers.**
 
-**Cross-model, the outlier ratio predicts TurboQuant survival (and degradation):**
+**Cross-model outlier ratio and TurboQuant found-rate (four models):**
 
 | Model | max\|K\| | worst key channel | turbo_k8v4 | turbo_k3v4 |
 |---|---|---|---|---|
@@ -164,15 +169,16 @@ From `scripts/diagnose_kv.py` (one forward). **Qwen2.5-7B:**
 | Llama-3.1-8B | 34.2 | 5.9× (mid, spread) | 1.00 | 0.50 |
 | Qwen2.5-7B | 420 | **99.6×** (L27, boundary) | **0.167** | 0.00 |
 
-† TinyLlama is 1.1B: 3-bit is aggressive on a weak model, orthogonal to outliers.
+† TinyLlama is 1.1B; we attribute its 3-bit failure to model size, but did not test this.
 
-Two rules: **8-bit survival is binary** (in the paper's Prod/QJL mode, `turbo_k8v4`): only Qwen's extreme,
-boundary-concentrated 100× outliers break it — and dropping QJL (MSE mode) recovers it to 0.833 (§5); on
-the other three *no* channel even crosses the 20× threshold and TurboQuant is quality-neutral.
-**3-bit degradation is a gradient** in the outlier ratio (Mistral 4.4×→0.83, Llama 5.9×→0.50). The
-outlier ratio is a one-number predictor of whether uniform TurboQuant is viable on a given model.
+In the paper's Prod/QJL mode (`turbo_k8v4`) only Qwen's extreme, boundary-concentrated 100× outliers
+break 8-bit keys — and dropping QJL (MSE mode) recovers it to 0.833 (§5); on the other three *no* channel
+even crosses the 20× threshold and TurboQuant is quality-neutral. At 3 bits Mistral and Llama-3.1 are
+ordered by outlier ratio, but two models two trials apart (plus TinyLlama at 0.00) are not enough to call
+the ratio a predictor. A check of the outlier ratio is a sensible screen before enabling TurboQuant, not a
+validated rule.
 
-## 5. Mechanism (Qwen): it is the boundary-layer key outliers, nothing else
+## 5. Mechanism (Qwen): the boundary-layer key outliers
 
 **This section dissects the Qwen failure specifically:** the other three models have no severe outlier
 channels (worst ≤ 6× median, section 4), so this failure mode does not arise for them and everything below is
@@ -186,7 +192,8 @@ Qwen-only. Per-codec **key** error at 3-bit on **Qwen**, split into outlier chan
 | fp8 | 1.64 | 0.03 | 0.0 (wrong digit) |
 
 Only per-channel KIVI keeps the outlier channels ~as accurate as normal ones; every other scheme blows
-up on them, and found-rate tracks `err@outlier` 1:1. Every alternative explanation was then **ruled out:**
+up on them, and in these four codecs found-rate follows `err@outlier` (except FP8, which fails at a low
+error by one digit). The alternative explanations we tested did not hold:
 
 1. **Not the value bits.** In Prod mode `turbo_k8v8` = `turbo_k8v4` = 0.167, so raising value bits doesn't
    help; the answers are *close but a digit off* (`741900`, `7421000`), i.e. exact recall corrupted, not
@@ -221,7 +228,10 @@ at 1.0; `-nc` sidesteps the problem by not compressing the boundary layers at al
 - **vs vLLM eval:** matches "FP8 often the better default, 3-bit TurboQuant trades accuracy."
 - **vs turboquant_plus:** independently reproduces "K precision dominates" and "protect first 2 + last 2
   layers"; the diagnostic pins *why* (boundary outlier channels).
-- **vs KIVI:** per-channel key quantization is the robust baseline here; even MSE-8bit TurboQuant (0.833)
+- **vs the paper's quality claim:** not reproduced at ~3.5 bits in our setting (section 1); INT3 matches
+  or beats `turbo_k3v4` on Mistral and Llama-3.1 at fewer bits.
+- **vs KIVI:** per-channel key quantization is the most robust baseline here (but see the control caveats
+  in section 7); even MSE-8bit TurboQuant (0.833)
   trails 3-bit KIVI (1.0).
 
 ## 7. Limitations & future work
@@ -231,9 +241,13 @@ at 1.0; `-nc` sidesteps the problem by not compressing the boundary layers at al
   the official per-task prompt and F1. A wider NIAH grid would also sharpen the found-rate steps.
 - **Counted, not measured, memory** (section 3). The figures are bytes-stored (codes + scales + QJL); a
   *measured* number under a serving allocator needs vLLM (deferred).
-- **Four models** so far (TinyLlama, Mistral-7B, Llama-3.1-8B, Qwen2.5-7B); the outlier-ratio ↔ survival
-  relationship holds across all four (three mild → work; Qwen extreme → collapses).
-- **Coarse metric:** found-rate has only n=6 per config (1/6 granularity). Widen the NIAH grid
+- **Four models** (TinyLlama, Mistral-7B, Llama-3.1-8B, Qwen2.5-7B): three mild → work at 8 bits; Qwen
+  extreme → collapses. Too few to establish the outlier ratio as a general predictor.
+- **Coarse metric:** found-rate has only 6 prompts per config (1/6 granularity; one needle, greedy, so not
+  independent repeats); a gap of one step is one prompt.
+- **Simplified controls.** KIVI has no FP16 recent-token window, and per-channel scaling over a single
+  generated token reconstructs it exactly, so decode-time tokens are effectively uncompressed; this flatters
+  KIVI. FP8 is an unscaled `e4m3` cast, so its Qwen failure says little about scaled FP8 caches in practice. Widen the NIAH grid
   (more lengths/depths) to smooth the 3-bit degradation curve.
 - **QJL vs rotation — now isolated.** The `mode=mse` (rotation, no QJL) vs `paper` (Prod) comparison was
   run (`results/quality/qwen2.5-7b-mse-confirm`, n=6): QJL is the dominant term at 8 bits (0.167 → 0.833
@@ -245,9 +259,8 @@ at 1.0; `-nc` sidesteps the problem by not compressing the boundary layers at al
 ## 8. Implications for T2 / T3
 
 The instrumented understanding built here (the per-token/channel error map, the boundary-outlier
-geometry, the `-nc` policy and the control harness) is the attack surface T2 and T3 target. The
-outlier channels and their error structure are precisely where compression-activated behavior (T2) and
-code-based inversion (T3) will concentrate.
+geometry, the `-nc` policy and the control harness) is the attack surface T2 and T3 target. In T3 the
+largest leakage changes do appear on Qwen2.5's boundary layers.
 
 ## 9. Reproducibility
 

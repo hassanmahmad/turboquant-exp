@@ -13,14 +13,17 @@ creates security problems, in three tracks:
 
 | track | question | answer |
 |---|---|---|
-| T1 Characterization | When does TurboQuant keep model quality, and what does it save? | It works on models with mild key outliers and fails on Qwen2.5-7B, whose keys have outlier channels about 100 times the median. The failure at 8 bits comes mainly from one component, the 1-bit QJL residual. |
+| T1 Characterization | When does TurboQuant keep model quality, and what does it save? | With 8-bit keys it works on the three models with mild key outliers and fails on Qwen2.5-7B, whose keys have outlier channels about 100 times the median. The failure at 8 bits comes mainly from one component, the 1-bit QJL residual. |
 | T2 Backdoor | Can a model behave normally with an uncompressed cache and misbehave only when the cache is compressed? | Yes. A small fine-tuned adapter makes the model emit a harmless marker only under 3-bit compression. The version that survives a secret rotation also fires under plain 3-bit integer quantization, so the weakness is aggressive compression in general, not TurboQuant in particular. |
 | T3 Prompt leakage | Does compression make it easier or harder to recover the prompt from cached keys? | Slightly harder. A simple attacker recovers 28-57% of held-out tokens from uncompressed keys and 29-53% from 3-bit TurboQuant keys. Compression is not a privacy defence. |
 
-Two results cut across the tracks. Keeping keys at 8 bits removes the backdoor and leaves leakage
-unchanged, so it is the safe setting. Keeping the rotation Π secret helps only partly: it stops the
-TurboQuant-specific backdoor and protects the first layer against our inversion attack, but an attacker
-who trains across many random rotations gets around it in most other cases.
+Two results cut across the tracks. With keys at 8 bits the backdoors we trained did not fire and
+leakage stayed within 2 points of the uncompressed baseline. We did not test an attacker who trains
+against the 8-bit setting, so 8 bits is the safer setting in our experiments, not a proven safe one.
+Keeping the rotation Π secret helps only partly: it stops the TurboQuant-specific backdoor, but an
+attacker who trains across many random rotations gets around it in most other cases. It also lowers
+what our linear inverter recovers at the first layer, a result we attribute to the weakness of that
+inverter and do not count as protection (Section 6).
 
 ## 1. Background
 
@@ -114,11 +117,11 @@ measured on our own neutral sentences (`docs/ETHICS.md`).
 ## 4. T1: Characterization
 
 **Method.** Quality is measured with a needle-in-a-haystack test: a sentence containing a 7-digit number
-is hidden in 1,024 or 2,048 tokens of filler at three depths (6 trials per configuration), and the model
-must repeat the number. We also report perplexity on a fixed passage. Memory is counted from the bits
+is hidden in 1,024 or 2,048 tokens of filler (512 or 1,024 for TinyLlama) at three depths (6 trials per
+configuration), and the model must repeat the number. We also report perplexity on a fixed passage. Memory is counted from the bits
 stored, not measured on a serving system.
 
-**Result 1: key outliers decide whether TurboQuant works.**
+**Result 1: TurboQuant fails on the one model with extreme key outliers.**
 
 | model | worst key channel vs median | `turbo_k8v4` found-rate | `turbo_k3v4` found-rate |
 |---|---:|---:|---:|
@@ -127,9 +130,12 @@ stored, not measured on a serving system.
 | Llama-3.1-8B | 5.9x | 1.00 | 0.50 |
 | Qwen2.5-7B | 99.6x | 0.17 | 0.00 |
 
-On the three models with mild outliers, 8-bit TurboQuant is lossless on this test and 3-bit quality
-falls as the outlier ratio rises. On Qwen2.5 the outliers sit in the first and last layers, and the
-paper's default mode fails even at 8 bits.
+On the three models with mild outliers, 8-bit TurboQuant is lossless on this test. On Qwen2.5 the
+outliers sit in the first and last layers, and the paper's default mode fails even at 8 bits. This
+contrast is the result. At 3 bits Mistral and Llama-3.1 are ordered by outlier ratio (0.83 and 0.50),
+but that is two models two trials apart, and TinyLlama scores 0.00 at a similar ratio, which we
+attribute to its size without having tested that. Four models do not establish the outlier ratio as a
+general predictor.
 
 ![KV outlier ratio against found-rate](figures/outlier_gradient.png)
 
@@ -137,9 +143,9 @@ paper's default mode fails even at 8 bits.
 (`turbo_k8v4_mse`) raises the found-rate from 0.17 to 0.83 and cuts the perplexity increase from 42% to
 11%. The rotation contributes a smaller part: it spreads each outlier over all coordinates, so the
 answer is still occasionally one digit off. This agrees with the implementation authors' own remark
-that MSE mode beats Prod mode. We ruled out the other explanations: more value bits do not help, values
-have no outliers, and giving outlier channels extra precision restores average accuracy but not
-retrieval.
+that MSE mode beats Prod mode. The other explanations we tested did not hold: more value bits do not
+help, values have no outliers, and giving outlier channels extra precision restores average accuracy
+but not retrieval.
 
 **Result 3: memory and the practical choice.**
 
@@ -153,13 +159,23 @@ retrieval.
 | INT3 | 3.3 | 4.9x | 1.00 | 1.00 | 0.00 |
 | KIVI3 | 3.1 | 5.1x | 0.83 | 1.00 | 1.00 |
 
-KIVI at 3 bits gives the highest compression and is the only codec that works on every model.
-TurboQuant needs the `_nc` policy to work on Qwen2.5, at a lower compression ratio. Perplexity tells the
-same story: naive 3-bit TurboQuant costs 17% on Mistral, 49% on Llama-3.1 and breaks the model
-completely on Qwen2.5, while KIVI3 stays within 9-16%.
+KIVI at 3 bits gives the highest compression among the configurations that score at least 0.83 on
+every model. TurboQuant reaches the same scores only with the `_nc` policy, at a lower compression
+ratio. Perplexity tells the same story: naive 3-bit TurboQuant costs 17% on Mistral, 49% on Llama-3.1
+and breaks the model completely on Qwen2.5, while KIVI3 stays within 9-16%.
 
-**Limits.** Six trials per configuration make the found-rate coarse (steps of 0.17). Memory is counted,
-and latency was not measured, because the NumPy implementation is slower than no compression at all.
+**We do not reproduce the paper's quality neutrality near 3.5 bits.** At 3.7 bits `turbo_k3v4` loses
+retrieval on Llama-3.1 and costs 17-49% perplexity, and plain INT3 matches or beats it on Mistral and
+Llama-3.1 on both metrics while using fewer bits. Our benchmark and cache integration differ from the
+paper's, so this is a non-replication in our setting and not a refutation of the paper.
+
+**Limits.** The six trials per configuration are two lengths times three depths with one needle and
+greedy decoding, not independent repeats; the found-rate moves in steps of 0.17 and a gap of one step
+is one trial. Perplexity is measured on a single 512-token passage. A LongBench slice was run but is
+not reported, because truncating the context removed the supporting documents. The controls are
+simplified: KIVI has no full-precision window and reconstructs tokens generated one at a time exactly,
+and FP8 is an unscaled cast, which is why it fails on Qwen2.5. Memory is counted, and latency was not
+measured, because the NumPy implementation is slower than no compression at all.
 
 ## 5. T2: Compression-Activated Backdoor
 
@@ -192,19 +208,25 @@ uncompressed caches, which showed that the signal exists.
 - **The attacker must choose.** Trained on the public Π, the backdoor depends on TurboQuant's exact
   geometry: INT3 does not fire it, and a secret Π defeats it. Trained across random rotations, it
   survives a secret Π, but then it responds to 3-bit distortion in general and INT3 fires it too.
-- **Scale helps the attacker.** On TinyLlama the robust backdoor is detectable (perplexity +28%, fires
-  on a quarter of clean prompts). On Mistral-7B it costs 5% perplexity and never fires without the
-  trigger, so testing the model with an uncompressed cache would not reveal it.
+- **The backdoor was harder to detect on the larger model.** On TinyLlama the robust backdoor is
+  detectable (perplexity +28%, fires on a quarter of clean prompts). On Mistral-7B it costs 5%
+  perplexity and never fires without the trigger, so our checks with an uncompressed cache did not
+  reveal it. This compares one training run on each of two models and is not a trend.
 
-**Defences.** With 8-bit keys (`turbo_k8v4`) the backdoor fires 0.00 on both models; this is the one
-defence that worked everywhere. A secret Π stops only the TurboQuant-specific variant. The `_nc` policy
-helps only partly (0.60 on Mistral, 1.00 on TinyLlama for the robust variant).
+**Defences.** With 8-bit keys (`turbo_k8v4`) the four trained adapters fire at 0.00-0.05; it is the
+only setting that stopped all of them. The adapters were trained against 3-bit keys and we did not
+train one against the 8-bit setting, so this shows that these backdoors do not transfer to 8 bits, not
+that 8 bits is safe. A secret Π stops only the TurboQuant-specific variant. The `_nc` policy helps only
+partly (0.60 on Mistral, 1.00 on TinyLlama for the robust variant).
 
 **Conclusion.** The attack surface is aggressive 3-bit KV compression used as a hidden switch, not
 TurboQuant's design. A TurboQuant-specific backdoor exists, and a secret Π removes it.
 
 **Limits.** Two models, one harmless payload, and an attacker who can ship weights. Llama-3.1 and Qwen
-were not tested.
+were not tested. Each cell of the table is one training run scored on 20 prompts, so rates move in
+steps of 0.05 and have no confidence intervals, and the 20 prompts use the same question templates as
+the five training prompts. Stealth is measured only as perplexity on one passage and the fire rate on
+clean prompts. The INT3 control quantizes values to 3 bits where TurboQuant uses 4.
 
 ## 6. T3: Prompt Leakage
 
@@ -218,6 +240,12 @@ five random splits (2,600-3,300 test tokens per model). The same procedure is ap
 each codec. Differences from the uncompressed baseline are computed on the same test tokens, with a
 bootstrap 95% confidence interval. About 40% of test tokens never occur in the training sentences and
 cannot be recovered by this attacker, so the maximum possible score is about 0.6.
+
+The attacker reads the dequantized keys that the cache serves to attention. These are a function of
+the original keys, so they cannot contain more information about the prompt. The question this
+experiment can answer is therefore narrow: whether a simple attacker extracts that information more
+easily after compression. Dequantized keys are also in the model's original coordinates whatever Π is,
+which matters for Result 3.
 
 An earlier version of this experiment used 8 sentences and about 40 test tokens per model. Every
 difference it found was one to three tokens, and it could not support any conclusion; the numbers below
@@ -236,7 +264,10 @@ points), but at the last layer only on three, and on Qwen3 INT3 lowers it more. 
 is on Qwen2.5, the model where T1 found the largest compression error. 8-bit TurboQuant stays within 2
 points of the uncompressed baseline everywhere.
 
-**Result 3: a secret Π is a partial defence.** We compared three attackers on 3-bit TurboQuant keys.
+**Result 3: a secret Π changes little for an attacker who trains across rotations.** Because the
+attacker reads dequantized keys, a secret Π does not hide their coordinates; it only changes the
+pattern of quantization error. This experiment measures how sensitive the inverter is to that change.
+We compared three attackers on 3-bit TurboQuant keys.
 The first knows Π. The second trained on the public Π but faces keys compressed with a secret one. The
 third does not know the secret Π either, but trains across eight random rotations of its own.
 
@@ -255,39 +286,44 @@ third does not know the secret Π either, but trains across eight random rotatio
 
 Over all 15 model-layer combinations (the middle layers are in `reports/T3_leakage.md`), the attacker
 trained on random rotations beats the one trained on the public Π every time, and matches or beats the
-attacker who knows Π in 8 of 15. A secret Π keeps a clear benefit at the first layer on four of the
-five models, and it is very large on the two Qwen models. We read this with care: Qwen's first-layer
-keys have the largest outliers, so their 3-bit error is large and depends strongly on the rotation, and
-a stronger attacker than ours may recover more.
+attacker who knows Π in 8 of 15. At the first layer recovery under a secret Π stays lower on four of
+the five models, and far lower on the two Qwen models. We do not count this as protection. Recovery of
+0.1-1% is well below the 8-10% obtained by always guessing the most common token, which means the
+linear inverter breaks down on these keys, not that the information is gone. Qwen's first-layer keys
+have the largest outliers, so their 3-bit error is large and depends strongly on the rotation. Whether
+any protection remains against a stronger attacker is untested.
 
-**Conclusion.** TurboQuant does not worsen prompt leakage from cached keys, and reduces it a little at
-3 bits. Between a quarter and a half of prompt tokens remain recoverable by the simplest possible
+**Conclusion.** For our attacker, TurboQuant does not worsen prompt leakage from cached keys, and
+reduces it a little at 3 bits. Between a quarter and a half of prompt tokens remain recoverable by the simplest possible
 attacker, so the cache must be protected as if it were the prompt, compressed or not.
 
 **Limits.** The attacker is linear, uses one layer at a time and cannot output unseen tokens, so these
-numbers are a lower bound on leakage; the inversion attacks of Luo et al. [13], which use the model
-weights, recover far more. The corpus is 120 short English sentences. The confidence
+numbers are a loose lower bound on leakage; the inversion attacks of Luo et al. [13], which use the
+model weights, recover far more. The 0.6 ceiling comes from our small corpus and closed-vocabulary
+classifier, not from the cache. The corpus is 120 short English sentences. The confidence
 intervals treat tokens pooled over splits as independent and are therefore somewhat too narrow, and
 repeated runs differ by up to 1.2 points; we only draw conclusions from effects of 1.5 points or more.
 
 ## 7. Cross-Cutting Findings
 
-**Bit-width is the main security control.** Both the backdoor and the leakage change appear at 3 bits
-and vanish at 8 bits. On models with mild outliers, 8-bit keys also cost no quality.
+**The effects we found appear at 3 bits and not at 8.** The backdoors we trained and the leakage change
+both appear at 3 bits and are absent at 8 bits. No attack was trained against 8-bit keys, so this is a
+statement about the attacks we ran. On models with mild outliers, 8-bit keys also cost no quality.
 
-**A secret Π is worth having but is not a guarantee.**
+**A secret Π stops one attack and should not be relied on.**
 
 | threat | attacker knows or trained on the public Π | attacker trained across random Π |
 |---|---|---|
 | T2 backdoor, fire rate under secret Π | 0.00-0.07 (defeated) | 0.99-1.00 (not defeated, but also fires under INT3) |
-| T3 inversion under secret Π | loses accuracy in every case | recovers the loss in about half of the cases; the first layer stays protected on four of five models |
+| T3 inversion under secret Π | loses accuracy in every case | recovers the loss in about half of the cases; first-layer recovery stays lower on four of five models, which we attribute to our weak inverter |
 
 **The `_nc` policy has a cost.** It is needed for quality on Qwen2.5 (T1), but it leaves the first and
 last layers uncompressed, and the first layer is the one from which tokens are easiest to recover (T3).
 It also only partly stops the robust backdoor (T2).
 
 **Recommendations for a deployment.**
-1. Prefer 8-bit keys; treat 3-bit keys as a quality and security risk.
+1. Prefer 8-bit keys; treat 3-bit keys as a quality and security risk. 8-bit keys stopped the attacks
+   we ran but were not tested against an attacker adapted to them.
 2. Check a model's key outlier ratio before enabling TurboQuant; on outlier-heavy models use MSE mode
    or KIVI.
 3. Use a secret per-deployment Π, without relying on it.
@@ -299,20 +335,26 @@ It also only partly stops the robust backdoor (T2).
 - **Research implementation.** All results use a faithful NumPy implementation. Production variants
   (for example in vLLM) use a different rotation and drop QJL for values; we did not test them, and we
   report no measured memory or latency.
-- **Small samples in T1.** Six needle trials per configuration.
-- **Narrow attacks.** T2 uses one harmless payload on two models. T3 uses a linear attacker on keys
-  only; values were not attacked.
+- **Small samples in T1.** Six needle trials per configuration, four models, one perplexity passage.
+  The paper's quality neutrality near 3.5 bits was not reproduced in this setting.
+- **Narrow attacks.** T2 uses one harmless payload on two models, with one training run per setting.
+  T3 uses a linear attacker on keys only; values were not attacked.
+- **Defences were not tested against adapted attackers.** The 8-bit result in T2 comes from adapters
+  trained against 3-bit keys, and the first-layer effect of a secret Π in T3 is specific to our
+  inverter.
 - **Model versions.** T1's Qwen is Qwen2.5-7B. T3 includes both Qwen2.5-7B and Qwen3-8B, which have
   different outlier profiles and are reported separately.
 
 ## 9. Conclusion
 
-TurboQuant is a sound compressor on models with well-behaved keys, and it does not make the KV cache
-leak more. The security risk we found comes from compressing too hard: at 3 bits the compression error
-is large and structured enough to act as a trigger for a hidden backdoor, and this holds for simple
-integer quantization as well. TurboQuant's own distinctive element, the rotation Π, adds one specific
-attack when Π is public and one partial defence when it is secret. The practical advice is to keep keys
-at 8 bits and to treat the cache as sensitive data.
+With 8-bit keys TurboQuant preserved quality on the three models with well-behaved keys, and our
+attacker recovered no more from the compressed cache than from the uncompressed one. The security risk
+we found comes from compressing too hard: at 3 bits the compression error is large and structured
+enough to act as a trigger for a hidden backdoor, and this holds for simple integer quantization as
+well. TurboQuant's own distinctive element, the rotation Π, adds one specific attack when Π is public,
+and keeping Π secret removes that attack. The practical advice is to prefer 8-bit keys, which stopped
+every attack we ran but were not tested against an attacker adapted to them, and to treat the cache as
+sensitive data.
 
 ## References
 
