@@ -319,10 +319,11 @@ at 8 bits and to treat the cache as sensitive data.
 1. A. Zandieh, M. Daliri, M. Hadian, V. Mirrokni. TurboQuant: Online Vector Quantization with
    Near-optimal Distortion Rate. ICLR 2026. https://arxiv.org/abs/2504.19874
 2. A. Zandieh, M. Daliri, I. Han. QJL: 1-Bit Quantized JL Transform for KV Cache Quantization with Zero
-   Overhead. 2024.
-3. Z. Liu et al. KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache. 2024.
+   Overhead. AAAI 2025. https://arxiv.org/abs/2406.03482
+3. Z. Liu, J. Yuan, H. Jin et al. KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache.
+   ICML 2024 (PMLR 235). https://arxiv.org/abs/2402.02750
 4. Y. Bengio, N. Léonard, A. Courville. Estimating or Propagating Gradients Through Stochastic Neurons
-   for Conditional Computation. 2013.
+   for Conditional Computation. 2013. https://arxiv.org/abs/1308.3432
 5. scos-lab/turboquant, commit `34a10b6`, vendored in `third_party/turboquant/`.
 6. B. C. Xu, A. Kumarappan, M. Zhou. Alignment Collapse Under KV Cache Quantization: Diagnosis and
    Mitigation. 2026. https://arxiv.org/abs/2606.09864
